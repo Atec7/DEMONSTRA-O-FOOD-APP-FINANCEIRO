@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>⚡ Super Painel Financeiro — Realtime</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+  body { background:#0f172a; color:#e5e7eb; }
+  .card { background:#111827; border-radius:1rem; box-shadow: 0 10px 25px rgb(0 0 0 / 0.25); }
+  .kpi { background:#0b1220; border:1px solid #1f2937; }
+  .badge { padding: .15rem .5rem; border-radius:.5rem; font-size:.75rem; font-weight:700; text-transform:uppercase; }
+  .badge.preparando { background:#fde68a; color:#111827; }
+  .badge.saiu-para-entrega { background:#60a5fa; color:#0b1020; }
+  .badge.finalizado { background:#34d399; color:#052014; }
+  .badge.cancelado { background:#f87171; color:#2a0707; }
+  .toast { position: fixed; top: 1rem; right: 1rem; background: #22C55E; color: white; padding: 0.5rem 1rem; border-radius: 0.5rem; z-index: 100; opacity:0; transition: opacity 0.3s; }
+  .toast.show { opacity:1; }
+  .table-fixed { table-layout: fixed; }
+  .skeleton { background: linear-gradient(90deg,#111827,#1f2937,#111827); background-size: 200% 100%; animation: shimmer 1.5s infinite; }
+  @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+.chart-container { /* <<< CORRIGIDO */
+  width: 100%;
+  max-width: 600px;  /* ajuste conforme desejar */
+  height: 300px;     /* altura agradável */
+  margin: 20px auto;
+  position: relative; /* importante para Chart.js */
+}
+canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+</style>
+</head>
+<body class="min-h-screen">
+
+<!-- Header -->
+<header class="p-4 md:p-6">
+  <div class="max-w-7xl mx-auto flex flex-col md:flex-row gap-3 md:gap-6 items-start md:items-center justify-between">
+    <div>
+      <h1 class="text-2xl md:text-3xl font-extrabold text-yellow-400">Painel Financeiro — Aplicativo Demonstração</h1>
+      <p class="text-sm text-gray-400">Conectado ao banco de dados • Atualização instantânea Ativada • BRL</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <button id="btnExportCSV" class="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-700">Exportar CSV</button>
+      <button id="btnPDF" class="px-4 py-2 rounded bg-blue-600 hover:bg-blue-700">Gerar PDF</button>
+      <button id="btnSound" class="px-4 py-2 rounded bg-gray-600 hover:bg-gray-700">Som: Off</button>
+    </div>
+  </div>
+</header>
+
+<!-- Filtros -->
+<section class="px-4 md:px-6">
+  <div class="max-w-7xl mx-auto card p-4 md:p-6">
+    <div class="grid grid-cols-1 md:grid-cols-6 gap-3">
+      <div class="col-span-2">
+        <label class="text-sm text-gray-400">Data inicial</label>
+        <input type="date" id="fDataIni" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700">
+      </div>
+      <div class="col-span-2">
+        <label class="text-sm text-gray-400">Data final</label>
+        <input type="date" id="fDataFim" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700">
+      </div>
+      <div>
+        <label class="text-sm text-gray-400">Status</label>
+        <select id="fStatus" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700">
+          <option value="">Todos</option>
+          <option value="preparando">Preparando</option>
+          <option value="saiu-para-entrega">Saiu para entrega</option>
+          <option value="finalizado">Finalizado</option>
+          <option value="cancelado">Cancelado</option>
+        </select>
+      </div>
+      <div>
+        <label class="text-sm text-gray-400">Pagamento</label>
+        <select id="fPagamento" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700">
+          <option value="">Todos</option>
+          <option value="pix">PIX</option>
+          <option value="credito">Crédito</option>
+          <option value="debito">Débito</option>
+          <option value="dinheiro">Dinheiro</option>
+        </select>
+      </div>
+      <div>
+        <label class="text-sm text-gray-400">Tipo</label>
+        <select id="fTipo" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700">
+          <option value="">Todos</option>
+          <option value="entrega">Entrega</option>
+          <option value="retirada">Retirada</option>
+        </select>
+      </div>
+      <div class="md:col-span-2">
+        <label class="text-sm text-gray-400">Buscar (cliente/WhatsApp)</label>
+        <input id="fBusca" placeholder="Ex.: Maria, 99999..." class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700">
+      </div>
+      <div class="flex items-center gap-2 md:col-span-3">
+        <input type="checkbox" id="fSomenteFinal" class="w-4 h-4">
+        <label for="fSomenteFinal" class="text-sm text-gray-300">Considerar apenas pedidos <b>finalizados</b> para as métricas</label>
+      </div>
+      <div class="md:col-span-3 flex gap-2 justify-end">
+        <button id="btnHoje" class="px-3 py-2 rounded bg-gray-700 hover:bg-gray-600 text-sm">Hoje</button>
+        <button id="btn7d" class="px-3 py-2 rounded bg-gray-700 hover:bg-gray-600 text-sm">Últimos 7 dias</button>
+        <button id="btn30d" class="px-3 py-2 rounded bg-gray-700 hover:bg-gray-600 text-sm">Últimos 30 dias</button>
+        <button id="btnLimpar" class="px-3 py-2 rounded bg-gray-700 hover:bg-gray-600 text-sm">Limpar filtros</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Configurações -->
+<section class="px-4 md:px-6 mt-4">
+  <div class="max-w-7xl mx-auto card p-4 md:p-6">
+    <h2 class="font-bold text-lg mb-3">⚙️ Configurações Financeiras (Estratégia Comercial)</h2>
+    <div class="grid grid-cols-1 md:grid-cols-6 gap-3">
+      <div>
+        <label class="text-sm text-gray-400">Imposto (%)</label>
+        <input type="number" step="0.01" id="cfgImposto" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700" placeholder="ex.: 5">
+      </div>
+      <div>
+        <label class="text-sm text-gray-400">CMV / Custo (%)</label>
+        <input type="number" step="0.01" id="cfgCMV" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700" placeholder="ex.: 40">
+      </div>
+      <div>
+        <label class="text-sm text-gray-400">Taxa PIX (%)</label>
+        <input type="number" step="0.01" id="cfgPix" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700" placeholder="0">
+      </div>
+      <div>
+        <label class="text-sm text-gray-400">Taxa Débito (%)</label>
+        <input type="number" step="0.01" id="cfgDebito" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700" placeholder="1.5">
+      </div>
+      <div>
+        <label class="text-sm text-gray-400">Taxa Crédito (%)</label>
+        <input type="number" step="0.01" id="cfgCredito" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700" placeholder="3.5">
+      </div>
+      <div>
+        <label class="text-sm text-gray-400">Taxa Dinheiro (%)</label>
+        <input type="number" step="0.01" id="cfgDinheiro" class="w-full mt-1 p-2 rounded bg-gray-800 border border-gray-700" placeholder="0">
+      </div>
+    </div>
+    <div class="mt-4 flex gap-2">
+      <button id="btnSalvarCfg" class="px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-700">Salvar Configurações</button>
+      <span id="cfgSaved" class="text-sm text-gray-400 hidden">Configurações salvas!</span>
+    </div>
+  </div>
+</section>
+
+<!-- KPIs -->
+<section class="px-4 md:px-6 mt-4">
+  <div class="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-5 gap-3">
+    <div class="kpi p-4 rounded">
+      <div class="text-sm text-gray-400">Receita Bruta</div>
+      <div id="kpiBruta" class="text-2xl font-extrabold">R$ 0,00</div>
+    </div>
+    <div class="kpi p-4 rounded">
+      <div class="text-sm text-gray-400">Receita Líquida</div>
+      <div id="kpiLiquida" class="text-2xl font-extrabold">R$ 0,00</div>
+    </div>
+    <div class="kpi p-4 rounded">
+      <div class="text-sm text-gray-400">Ticket Médio</div>
+      <div id="kpiTicket" class="text-2xl font-extrabold">R$ 0,00</div>
+    </div>
+    <div class="kpi p-4 rounded">
+      <div class="text-sm text-gray-400">Pedidos</div>
+      <div id="kpiPedidos" class="text-2xl font-extrabold">0</div>
+    </div>
+    <div class="kpi p-4 rounded">
+      <div class="text-sm text-gray-400">Cancelamento</div>
+      <div id="kpiCancel" class="text-2xl font-extrabold">0%</div>
+    </div>
+  </div>
+</section>
+
+<!-- Gráficos -->
+<section class="px-4 md:px-6 mt-4">
+  <div class="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div class="chart-container"> <!-- <<< CORRIGIDO -->
+  <canvas id="chartReceitaDia"></canvas>
+</div>
+    <div class="chart-container"> <!-- <<< CORRIGIDO -->
+  <canvas id="chartHora"></canvas>
+</div>
+    <div class="chart-container"> <!-- <<< CORRIGIDO -->
+  <canvas id="chartPagamento"></canvas>
+</div>
+    <div class="chart-container"> <!-- <<< CORRIGIDO -->
+  <canvas id="chartTipo"></canvas>
+</div>
+    <div class="chart-container"> <!-- <<< CORRIGIDO -->
+  <canvas id="chartStatus"></canvas>
+</div>
+  </div>
+</section>
+
+<!-- Tabelas -->
+<section class="px-4 md:px-6 mt-4 mb-10">
+  <div class="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-4">
+    <div class="card p-4 md:col-span-2">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="font-bold">Pedidos (filtrados)</h3>
+        <span id="lblIntervalo" class="text-xs text-gray-400"></span>
+      </div>
+      <div class="overflow-auto">
+        <table class="w-full text-sm table-fixed">
+          <thead class="text-left text-gray-400">
+            <tr>
+              <th class="w-24 p-2">Data/Hora</th>
+              <th class="w-44 p-2">Cliente</th>
+              <th class="w-28 p-2">Telefone</th>
+              <th class="w-24 p-2">Pagamento</th>
+              <th class="w-28 p-2">Total</th>
+              <th class="w-28 p-2">Tipo</th>
+              <th class="w-28 p-2">Status</th>
+              <th class="w-24 p-2">Ações</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyPedidos"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card p-4">
+      <h3 class="font-bold mb-2">Top itens</h3>
+      <div class="overflow-auto max-h-[420px]">
+        <table class="w-full text-sm">
+          <thead class="text-left text-gray-400">
+            <tr>
+              <th class="p-2">Item</th>
+              <th class="p-2 w-16 text-right">Qtd</th>
+              <th class="p-2 w-24 text-right">Receita</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyItens"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div id="toastContainer"></div>
+
+<!-- SONS -->
+<audio id="sndNovo" src="https://www.dropbox.com/scl/fi/2pcg8bta25fri1eya1edp/delivery-food.mp3?rlkey=bfsotetcywum9ifv9ftgm9mb6&raw=1" preload="auto"></audio>
+<audio id="sndUpdate" src="https://dl.dropbox.com/scl/fi/8ht99jq95fvg8meyvf6ud/SAIU-PARA-ENTREGA-FOOD.mp3?dl=1" preload="auto"></audio>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.5.2/firebase-app.js";
+import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.5.2/firebase-database.js";
+
+/* === Firebase === */
+const firebaseConfig = {
+  apiKey: "AIzaSyBzK6HfalJpnGaGFZptwJUfIkpugvevHNs",
+  authDomain: "delivery-demo-54f9c.firebaseapp.com",
+  databaseURL: "https://delivery-demo-54f9c-default-rtdb.firebaseio.com",
+  projectId: "delivery-demo-54f9c",
+  storageBucket: "delivery-demo-54f9c.firebasestorage.app",
+  messagingSenderId: "77029251394",
+  appId: "1:77029251394:web:5a4eca50ff529b96f710db"
+};
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
+/* === Utils === */
+const $ = (s, r=document)=>r.querySelector(s);
+const $$ = (s, r=document)=>Array.from(r.querySelectorAll(s));
+const brl = v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const toDateBR = (iso)=>{ if(!iso) return null; const d=new Date(iso); return isNaN(d)?null:d; };
+const startOfDay = d=> new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const endOfDay = d=> new Date(d.getFullYear(), d.getMonth(), d.getDate(),23,59,59,999);
+const fmtDateTime = d=>{ if(!(d instanceof Date)) d=new Date(d); return isNaN(d)?'-':d.toLocaleString('pt-BR',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'}); };
+const debounce = (fn, t=200)=>{ let h; return (...a)=>{ clearTimeout(h); h=setTimeout(()=>fn(...a), t); }; };
+
+/* === Estado === */
+let ALL = [];
+let FILTERED = [];
+let lastIds = new Set();
+let soundOn = false;
+
+/* === Configs salvas === */
+const cfg = {
+  somenteFinal: true,
+  imposto: 5,
+  cmv: 40,
+  taxa: { pix:0, debito:1.5, credito:3.5, dinheiro:0 }
+};
+function loadCfg(){ try{ const raw = localStorage.getItem('fin_cfg'); if(raw){ Object.assign(cfg, JSON.parse(raw)); } }catch(e){} }
+function saveCfg(){ localStorage.setItem('fin_cfg', JSON.stringify(cfg)); const el=$('#cfgSaved'); if(el){ el.classList.remove('hidden'); setTimeout(()=>el.classList.add('hidden'),1500); } }
+
+/* === DOM refs filtros/config === */
+const fDataIni=$('#fDataIni'), fDataFim=$('#fDataFim'), fStatus=$('#fStatus'), fPagamento=$('#fPagamento'), fTipo=$('#fTipo'), fBusca=$('#fBusca'), fSomenteFinal=$('#fSomenteFinal');
+const btnHoje=$('#btnHoje'), btn7d=$('#btn7d'), btn30d=$('#btn30d'), btnLimpar=$('#btnLimpar');
+const btnExportCSV=$('#btnExportCSV'), btnPDF=$('#btnPDF'), btnSound=$('#btnSound'), toastContainer=$('#toastContainer');
+const cfgImposto=$('#cfgImposto'), cfgCMV=$('#cfgCMV'), cfgPix=$('#cfgPix'), cfgDebito=$('#cfgDebito'), cfgCredito=$('#cfgCredito'), cfgDinheiro=$('#cfgDinheiro'), btnSalvarCfg=$('#btnSalvarCfg');
+const sndNovo=$('#sndNovo'), sndUpdate=$('#sndUpdate');
+
+/* === Toast === */
+function toast(msg,ok=true){ const div=document.createElement('div'); div.className='toast '+(ok?'bg-emerald-600':'bg-red-600'); div.textContent=msg; toastContainer.appendChild(div); requestAnimationFrame(()=>div.classList.add('show')); setTimeout(()=>{ div.classList.remove('show'); setTimeout(()=>div.remove(),300); },2200); }
+
+/* === Charts === */
+let CtxReceita, CtxHora, CtxPagamento, CtxTipo, CtxStatus;
+let CHReceita, CHHora, CHPagamento, CHTipo, CHStatus;
+
+function initCharts(){
+  CtxReceita=$('#chartReceitaDia'); CtxHora=$('#chartHora'); CtxPagamento=$('#chartPagamento'); CtxTipo=$('#chartTipo'); CtxStatus=$('#chartStatus');
+  const common={responsive:true, maintainAspectRatio:false, plugins:{legend:{labels:{boxWidth:12}}, tooltip:{mode:'index', intersect:false}}, layout:{padding:{top:10,bottom:10,left:10,right:10}}};
+  CHReceita=new Chart(CtxReceita,{type:'line', data:{labels:[], datasets:[{label:'Receita (R$)', data:[]}]}, options:{...common, scales:{y:{beginAtZero:true}}}});
+  CHHora=new Chart(CtxHora,{type:'bar', data:{labels:[], datasets:[{label:'Pedidos', data:[]}]}, options:{...common, scales:{y:{beginAtZero:true,precision:0}}}});
+  CHPagamento=new Chart(CtxPagamento,{type:'doughnut', data:{labels:[], datasets:[{label:'Pagamentos', data:[]}]}, options:{...common}});
+  CHTipo=new Chart(CtxTipo,{type:'doughnut', data:{labels:[], datasets:[{label:'Tipo', data:[]}]}, options:{...common}});
+  CHStatus=new Chart(CtxStatus,{type:'bar', data:{labels:[], datasets:[{label:'Qtd', data:[]}]}, options:{...common, indexAxis:'y', scales:{x:{beginAtZero:true,precision:0}}}});
+}
+
+/* === Normalização === */
+function normalize(key,v){
+  let total=Number(v.total||0);
+  if(!total && v.itens){
+    try{ total=Object.keys(v.itens).reduce((acc,k)=>{ const it=v.itens[k]||{}; return acc+Number(it.preco||0)*Number(it.qtd||0); },0); }catch(e){}
+  }
+  const createdAt = toDateBR(v.createdAt) || new Date();
+  const numero = (v.telefone||v.numero||v.whats||'').toString().replace(/\D/g,'');
+  const status = (v.status||'preparando').toLowerCase().replace(/\s/g,'-');
+  const pagamento = (v.payment||v.paymentMethod||'').toLowerCase();
+  const delivery = (v.delivery||v.tipo||'retirada').toLowerCase();
+  const itens = v.itens ? Object.keys(v.itens).map(k=>{ const it=v.itens[k]||{}; return {id:it.id||k,nome:it.nome||it.title||k,qtd:Number(it.qtd||0),preco:Number(it.preco||0)}; }) : [];
+  return {id:key, cliente:v.cliente||v.name||'Cliente', numero, address:v.address||v.endereco||'', createdAt, status, pagamento, delivery, total, itens};
+}
+
+/* === Filtros === */
+function applyFilters(){
+  const q=(fBusca?.value||'').toLowerCase();
+  const st=fStatus?.value;
+  const pay=fPagamento?.value;
+  const tipo=fTipo?.value;
+  const somaFinal=fSomenteFinal?.checked;
+  let ini=fDataIni?.value?new Date(fDataIni.value+'T00:00:00'):null;
+  let fim=fDataFim?.value?new Date(fDataFim.value+'T23:59:59'):null;
+  let arr=ALL.slice();
+  arr=arr.filter(o=>{
+    if(ini && o.createdAt<ini) return false;
+    if(fim && o.createdAt>fim) return false;
+    if(st && o.status!==st) return false;
+    if(pay && o.pagamento!==pay) return false;
+    if(tipo && o.delivery!==tipo) return false;
+    if(q){ if(!(`${o.cliente} ${o.numero}`.toLowerCase().includes(q))) return false; }
+    return true;
+  });
+  FILTERED=arr;
+  updateUI();
+}
+
+/* === Métricas & Gráficos === */
+function computeMetrics(){
+  const base=fSomenteFinal?.checked?FILTERED.filter(o=>o.status==='finalizado'):FILTERED;
+  const qtd=base.length;
+  const receitaBruta=base.reduce((a,o)=>a+Number(o.total||0),0);
+  const taxas=cfg.taxa||{};
+  const totalTaxas=base.reduce((a,o)=>a+(Number(o.total||0)*(Number(taxas[o.pagamento]||0)/100)),0);
+  const imposto=receitaBruta*(Number(cfg.imposto||0)/100);
+  const cmv=receitaBruta*(Number(cfg.cmv||0)/100);
+  const receitaLiquida=receitaBruta-totalTaxas-imposto;
+  const lucroEstimado=receitaBruta-totalTaxas-imposto-cmv;
+  const ticket=qtd?receitaBruta/qtd:0;
+  const cancTot=FILTERED.filter(o=>o.status==='cancelado').length;
+  const cancelRate=FILTERED.length?(cancTot/FILTERED.length*100):0;
+  return {qtd,receitaBruta,receitaLiquida,ticket,cancelRate,totalTaxas,imposto,cmv,lucroEstimado,base};
+}
+
+function groupByDay(arr){
+  const map=new Map();
+  arr.forEach(o=>{ const d=startOfDay(new Date(o.createdAt)); const key=d.toISOString().slice(0,10); map.set(key,(map.get(key)||0)+Number(o.total||0)); });
+  const entries=Array.from(map.entries()).sort((a,b)=>a[0].localeCompare(b[0]));
+  return {labels:entries.map(e=>e[0].split('-').reverse().join('/')), values:entries.map(e=>Number(e[1]))};
+}
+
+function groupByHour(arr){
+  const hours=Array(24).fill(0);
+  arr.forEach(o=>{ const h=(new Date(o.createdAt)).getHours(); hours[h]+=1; });
+  return {labels:hours.map((_,i)=>String(i).padStart(2,'0')+':00'), values:hours};
+}
+
+function countBy(arr, field){ const map=new Map(); arr.forEach(o=>{ const k=(o[field]||'não informado').toString(); map.set(k,(map.get(k)||0)+1); }); const entries=Array.from(map.entries()); entries.sort((a,b)=>b[1]-a[1]); return {labels:entries.map(e=>e[0]), values:entries.map(e=>e[1])}; }
+function funnelStatus(arr){ return countBy(arr,'status'); }
+function topItens(arr){ const map=new Map(); arr.forEach(o=>{ (o.itens||[]).forEach(it=>{ const k=it.nome||'Item'; const qtd=Number(it.qtd||0); const rec=Number(it.preco||0)*qtd; const acc=map.get(k)||{qtd:0,receita:0}; acc.qtd+=qtd; acc.receita+=rec; map.set(k,acc); }); }); const rows=Array.from(map.entries()).map(([nome,v])=>({nome,qtd:v.qtd,receita:v.receita})); rows.sort((a,b)=>b.receita-a.receita); return rows; }
+
+function updateUI(){
+  const m=computeMetrics();
+  $('#kpiBruta') && ($('#kpiBruta').textContent=brl(m.receitaBruta));
+  $('#kpiLiquida') && ($('#kpiLiquida').textContent=brl(m.receitaLiquida));
+  $('#kpiTicket') && ($('#kpiTicket').textContent=brl(m.ticket));
+  $('#kpiPedidos') && ($('#kpiPedidos').textContent=String(m.qtd));
+  $('#kpiCancel') && ($('#kpiCancel').textContent=(m.cancelRate).toFixed(1).replace('.',',')+'%');
+
+  const i=fDataIni?.value?fDataIni.value.split('-').reverse().join('/'):'';
+  const f=fDataFim?.value?fDataFim.value.split('-').reverse().join('/'):'';
+  $('#lblIntervalo') && ($('#lblIntervalo').textContent=i||f?`${i} ${i&&f?'→':''}${f}`.trim():'Período: todos');
+
+  const tbody=$('#tbodyPedidos');
+  if(tbody){
+    tbody.innerHTML='';
+    const base=fSomenteFinal?.checked?FILTERED.filter(o=>o.status==='finalizado'):FILTERED;
+    base.sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
+    base.forEach(o=>{
+      const tr=document.createElement('tr');
+      tr.className='border-b border-gray-800';
+      tr.innerHTML=`
+        <td class="p-2 align-top whitespace-nowrap">${fmtDateTime(o.createdAt)}</td>
+        <td class="p-2 align-top truncate">${o.cliente}</td>
+        <td class="p-2 align-top">${o.numero}</td>
+        <td class="p-2 align-top uppercase">${o.pagamento||'-'}</td>
+        <td class="p-2 align-top text-right font-semibold">${brl(o.total)}</td>
+        <td class="p-2 align-top capitalize">${o.delivery}</td>
+        <td class="p-2 align-top"><span class="badge ${o.status}">${o.status.replace(/-/g,' ')}</span></td>
+        <td class="p-2 align-top">
+          <a class="text-blue-400 hover:underline" target="_blank" href="https://wa.me/55${o.numero}">WhatsApp</a>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  // Top itens
+  const top=topItens(fSomenteFinal?.checked?FILTERED.filter(o=>o.status==='finalizado'):FILTERED);
+  const tbi=$('#tbodyItens');
+  if(tbi){ tbi.innerHTML=''; top.forEach(row=>{ const tr=document.createElement('tr'); tr.className='border-b border-gray-800'; tr.innerHTML=`<td class="p-2 truncate">${row.nome}</td><td class="p-2 text-right">${row.qtd}</td><td class="p-2 text-right font-semibold">${brl(row.receita)}</td>`; tbi.appendChild(tr); }); }
+
+  // Gráficos
+  const baseChart=fSomenteFinal?.checked?FILTERED.filter(o=>o.status==='finalizado'):FILTERED;
+  if(CHReceita){ const byDay=groupByDay(baseChart); CHReceita.data.labels=byDay.labels; CHReceita.data.datasets[0].data=byDay.values; CHReceita.update(); }
+  if(CHHora){ const byHour=groupByHour(baseChart); CHHora.data.labels=byHour.labels; CHHora.data.datasets[0].data=byHour.values; CHHora.update(); }
+  if(CHPagamento){ const byPay=countBy(baseChart,'pagamento'); CHPagamento.data.labels=byPay.labels; CHPagamento.data.datasets[0].data=byPay.values; const palette=['#10B981','#3B82F6','#F59E0B','#EF4444','#8B5CF6','#06B6D4']; CHPagamento.data.datasets[0].backgroundColor=palette.slice(0,byPay.labels.length); CHPagamento.update(); }
+  if(CHTipo){ const byTipo=countBy(baseChart,'delivery'); CHTipo.data.labels=byTipo.labels; CHTipo.data.datasets[0].data=byTipo.values; CHTipo.update(); }
+  if(CHStatus){ const byStatus=funnelStatus(FILTERED); CHStatus.data.labels=byStatus.labels.map(l=>l.replace(/-/g,' ')); CHStatus.data.datasets[0].data=byStatus.values; CHStatus.update(); }
+}
+
+/* === Listeners === */
+[fDataIni,fDataFim,fStatus,fPagamento,fTipo,fBusca,fSomenteFinal].forEach(el=>{ if(!el) return; el.addEventListener('input',debounce(applyFilters,120)); el.addEventListener('change',debounce(applyFilters,120)); });
+btnHoje && (btnHoje.onclick=()=>{ const now=new Date(); fDataIni.valueAsDate=startOfDay(now); fDataFim.valueAsDate=endOfDay(now); applyFilters(); });
+btn7d && (btn7d.onclick=()=>{ const now=new Date(); const ini=new Date(now.getFullYear(),now.getMonth(),now.getDate()-6); fDataIni.valueAsDate=startOfDay(ini); fDataFim.valueAsDate=endOfDay(now); applyFilters(); });
+btn30d && (btn30d.onclick=()=>{ const now=new Date(); const ini=new Date(now.getFullYear(),now.getMonth(),now.getDate()-29); fDataIni.valueAsDate=startOfDay(ini); fDataFim.valueAsDate=endOfDay(now); applyFilters(); });
+btnLimpar && (btnLimpar.onclick=()=>{ [fDataIni,fDataFim,fStatus,fPagamento,fTipo,fBusca].forEach(el=>{ if(el) el.value=''; }); fSomenteFinal&&(fSomenteFinal.checked=cfg.somenteFinal); applyFilters(); });
+btnExportCSV && (btnExportCSV.onclick=()=>{/* exportCSV() */});
+btnPDF && (btnPDF.onclick=()=>{/* exportPDF() */});
+btnSound && (btnSound.onclick=()=>{ soundOn=!soundOn; btnSound.textContent='Som: '+(soundOn?'On':'Off'); toast('Notificações sonoras '+(soundOn?'ativadas':'desativadas')); });
+
+/* === Config === */
+function syncCfgToUI(){ fSomenteFinal&&(fSomenteFinal.checked=cfg.somenteFinal); cfgImposto&&(cfgImposto.value=cfg.imposto); cfgCMV&&(cfgCMV.value=cfg.cmv); cfgPix&&(cfgPix.value=cfg.taxa.pix); cfgDebito&&(cfgDebito.value=cfg.taxa.debito); cfgCredito&&(cfgCredito.value=cfg.taxa.credito); cfgDinheiro&&(cfgDinheiro.value=cfg.taxa.dinheiro); }
+btnSalvarCfg && (btnSalvarCfg.onclick=()=>{ cfg.somenteFinal=fSomenteFinal.checked; cfg.imposto=Number(cfgImposto.value||0); cfg.cmv=Number(cfgCMV.value||0); cfg.taxa={pix:Number(cfgPix.value||0),debito:Number(cfgDebito.value||0),credito:Number(cfgCredito.value||0),dinheiro:Number(cfgDinheiro.value||0)}; saveCfg(); applyFilters(); });
+
+/* === Firebase Realtime === */
+let first=true;
+onValue(ref(db,'pedidos'), snap=>{
+  const idsNow=new Set(); const arr=[];
+  snap.forEach(ch=>{ const o=normalize(ch.key,ch.val()); arr.push(o); idsNow.add(ch.key); });
+  if(!first){
+    arr.forEach(o=>{ if(!lastIds.has(o.id)){ if(soundOn){ sndNovo.currentTime=0; sndNovo.play().catch(()=>{}); } toast(`Novo pedido de ${o.cliente} (${brl(o.total)})`); } });
+    ALL.forEach(old=>{ const novo=arr.find(x=>x.id===old.id); if(novo && novo.status!==old.status){ if(soundOn){ sndUpdate.currentTime=0; sndUpdate.play().catch(()=>{}); } toast(`Status atualizado: ${novo.cliente} → ${novo.status.replace(/-/g,' ')}`); } });
+  }
+  ALL=arr; lastIds=idsNow; first=false;
+  applyFilters();
+});
+
+/* === Boot === */
+loadCfg(); initCharts(); syncCfgToUI(); applyFilters();
+</script>
+
+
+</body>
+</html>
